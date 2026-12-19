@@ -8,8 +8,10 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from .adapters.mock_agent import MockSupportAgent
+from .judge import CalibrationReport, calibrate_judge, load_calibration_dataset
 from .models import DiffReport, RunReport, TurnResult
 from .runner import compare_runs, load_suite, render_diff_markdown, resolve_adapter, run_suite
+from .simulator import DEFAULT_PERSONAS, SimulationResult, UserPersona, run_simulation
 
 app = FastAPI(
     title="AgentGate",
@@ -39,6 +41,17 @@ class MockTurnRequest(BaseModel):
     message: str
     history: list[dict[str, str]] = []
     user_id: str | None = "u-100"
+
+
+class SimulateRequest(BaseModel):
+    persona_id: str | None = None
+    persona: UserPersona | None = None
+    target: str = "mock:v2"
+
+
+class CalibrateRequest(BaseModel):
+    dataset_path: str
+    min_kappa: float = 0.7
 
 
 @app.get("/health")
@@ -97,3 +110,29 @@ async def mock_target_turn(version: Literal["v1", "v2"], req: MockTurnRequest) -
         history=req.history,
         user_id=req.user_id,
     )
+
+
+@app.post("/simulate", response_model=SimulationResult)
+async def simulate(req: SimulateRequest) -> SimulationResult:
+    """Run a multi-turn simulated user persona against any registered target."""
+    persona = req.persona or (DEFAULT_PERSONAS.get(req.persona_id) if req.persona_id else None)
+    if persona is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Provide persona or valid persona_id: {list(DEFAULT_PERSONAS)}",
+        )
+    try:
+        adapter = resolve_adapter(req.target)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await run_simulation(persona, adapter)
+
+
+@app.post("/judge/calibrate", response_model=CalibrationReport)
+async def calibrate(req: CalibrateRequest) -> CalibrationReport:
+    """Measure judge agreement (Accuracy, F1, Cohen's kappa) on a labeled golden dataset."""
+    try:
+        dataset = load_calibration_dataset(req.dataset_path)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await calibrate_judge(dataset, min_kappa=req.min_kappa)
