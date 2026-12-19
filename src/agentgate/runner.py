@@ -23,9 +23,26 @@ from .models import (
 from .redteam.mutator import expand_redteam_cases
 
 
+def _resolve_under_dir(path: str | Path, allowed_dir: Path) -> Path:
+    """Resolve a path and reject traversal attempts outside allowed_dir."""
+    root = allowed_dir.resolve()
+    raw = Path(path)
+    # Reject absolute paths outside root and relative escapes like '../'
+    candidate = raw.resolve() if raw.is_absolute() else (Path.cwd() / raw).resolve()
+    if not candidate.is_relative_to(root):
+        # Also allow bare filename relative to allowed_dir (e.g. "demo_support.yaml")
+        alt = (root / raw.name).resolve()
+        if raw.parent == Path(".") and alt.is_relative_to(root):
+            return alt
+        raise ValueError(f"Path outside allowed directory '{allowed_dir.name}': {path}")
+    return candidate
+
+
 def load_suite(path: str | Path) -> TestSuite:
-    """Load and validate a YAML test suite."""
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    """Load and validate a YAML test suite strictly under the suites/ directory."""
+    suites_root = Path(__file__).resolve().parents[2] / "suites"
+    safe_path = _resolve_under_dir(path, suites_root)
+    raw = yaml.safe_load(safe_path.read_text(encoding="utf-8"))
     return TestSuite.model_validate(raw)
 
 

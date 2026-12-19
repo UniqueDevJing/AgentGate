@@ -7,6 +7,7 @@ an uncalibrated judge blindly.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -90,7 +91,18 @@ class CalibrationReport(BaseModel):
 
 
 def load_calibration_dataset(path: str | Path) -> CalibrationDataset:
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    datasets_root = Path(__file__).resolve().parents[2] / "datasets"
+    raw_path = Path(path)
+    candidate = (
+        raw_path.resolve() if raw_path.is_absolute() else (Path.cwd() / raw_path).resolve()
+    )
+    if not candidate.is_relative_to(datasets_root):
+        alt = (datasets_root / raw_path.name).resolve()
+        if raw_path.parent == Path(".") and alt.is_relative_to(datasets_root):
+            candidate = alt
+        else:
+            raise ValueError(f"Dataset path outside allowed directory 'datasets': {path}")
+    raw = yaml.safe_load(candidate.read_text(encoding="utf-8"))
     return CalibrationDataset.model_validate(raw)
 
 
@@ -156,7 +168,7 @@ def _cohens_kappa(tp: int, tn: int, fp: int, fn: int) -> float:
     p_no = ((tn + fn) / total) * ((tn + fp) / total)
     p_e = p_yes + p_no
     if p_e >= 1.0:
-        return 1.0 if p_o == 1.0 else 0.0
+        return 1.0 if math.isclose(p_o, 1.0) else 0.0
     return round((p_o - p_e) / (1.0 - p_e), 4)
 
 

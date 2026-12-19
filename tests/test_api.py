@@ -39,3 +39,17 @@ def test_health_and_run_compare_flow() -> None:
     )
     assert cmp_res.status_code == 200
     assert "BLOCKED" in cmp_res.json()["markdown"]
+
+
+def test_path_traversal_rejected() -> None:
+    client = TestClient(app)
+    bad_suite = client.post(
+        "/runs",
+        json={"suite_path": "../../etc/passwd", "target": "mock:v2"},
+    )
+    assert bad_suite.status_code == 400
+    bad_ds = client.post(
+        "/judge/calibrate",
+        json={"dataset_path": "../../etc/passwd"},
+    )
+    assert bad_ds.status_code == 400
