@@ -24,18 +24,21 @@ from .redteam.mutator import expand_redteam_cases
 
 
 def _resolve_under_dir(path: str | Path, allowed_dir: Path) -> Path:
-    """Resolve a path and reject traversal attempts outside allowed_dir."""
+    """Resolve a YAML file strictly via an allowlist of existing files in allowed_dir."""
     root = allowed_dir.resolve()
-    raw = Path(path)
-    # Reject absolute paths outside root and relative escapes like '../'
-    candidate = raw.resolve() if raw.is_absolute() else (Path.cwd() / raw).resolve()
-    if not candidate.is_relative_to(root):
-        # Also allow bare filename relative to allowed_dir (e.g. "demo_support.yaml")
-        alt = (root / raw.name).resolve()
-        if raw.parent == Path(".") and alt.is_relative_to(root):
-            return alt
+    allowed = {p.name: p for p in root.glob("*.yaml") if p.is_file()}
+    raw_str = str(path).replace("\\", "/")
+    if ".." in raw_str.split("/"):
         raise ValueError(f"Path outside allowed directory '{allowed_dir.name}': {path}")
-    return candidate
+    # Only allow either a bare filename ("demo_support.yaml") or "<dir>/<filename>"
+    parts = [part for part in raw_str.split("/") if part and part != "."]
+    name = parts[-1] if parts else ""
+    if name in allowed and (
+        len(parts) == 1
+        or (len(parts) >= 2 and parts[-2] == allowed_dir.name)
+    ):
+        return allowed[name]
+    raise ValueError(f"File not found in allowed directory '{allowed_dir.name}': {path}")
 
 
 def load_suite(path: str | Path) -> TestSuite:

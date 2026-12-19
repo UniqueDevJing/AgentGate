@@ -12,6 +12,7 @@ permissions:
 
 env:
   AGENTGATE_TARGET: mock:v2
+  PYTHONPATH: src
 
 jobs:
   test-and-gate:
@@ -22,7 +23,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: pip install --only-binary :all: -r requirements.txt
       - name: Lint
         run: ruff check src tests
       - name: Run pytest
@@ -32,10 +33,10 @@ jobs:
         id: gate
         run: |
           mkdir -p reports
-          agentgate run --suite suites/demo_support.yaml --target mock:v2 --redteam --out reports/baseline.json
-          agentgate run --suite suites/demo_support.yaml --target "$AGENTGATE_TARGET" --redteam --out reports/candidate.json
+          python -m agentgate.cli run --suite suites/demo_support.yaml --target mock:v2 --redteam --out reports/baseline.json
+          python -m agentgate.cli run --suite suites/demo_support.yaml --target "$AGENTGATE_TARGET" --redteam --out reports/candidate.json
           set +e
-          agentgate diff reports/baseline.json reports/candidate.json --markdown > reports/pr_comment.md
+          python -m agentgate.cli diff reports/baseline.json reports/candidate.json --markdown > reports/pr_comment.md
           GATE_EXIT=$?
           set -e
           echo "exit_code=$GATE_EXIT" >> "$GITHUB_OUTPUT"

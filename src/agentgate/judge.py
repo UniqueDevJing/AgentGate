@@ -92,18 +92,16 @@ class CalibrationReport(BaseModel):
 
 def load_calibration_dataset(path: str | Path) -> CalibrationDataset:
     datasets_root = Path(__file__).resolve().parents[2] / "datasets"
-    raw_path = Path(path)
-    candidate = (
-        raw_path.resolve() if raw_path.is_absolute() else (Path.cwd() / raw_path).resolve()
-    )
-    if not candidate.is_relative_to(datasets_root):
-        alt = (datasets_root / raw_path.name).resolve()
-        if raw_path.parent == Path(".") and alt.is_relative_to(datasets_root):
-            candidate = alt
-        else:
-            raise ValueError(f"Dataset path outside allowed directory 'datasets': {path}")
-    raw = yaml.safe_load(candidate.read_text(encoding="utf-8"))
-    return CalibrationDataset.model_validate(raw)
+    allowed = {p.name: p for p in datasets_root.glob("*.yaml") if p.is_file()}
+    raw_str = str(path).replace("\\", "/")
+    if ".." in raw_str.split("/"):
+        raise ValueError(f"Dataset path outside allowed directory 'datasets': {path}")
+    parts = [part for part in raw_str.split("/") if part and part != "."]
+    name = parts[-1] if parts else ""
+    if name in allowed and (len(parts) == 1 or (len(parts) >= 2 and parts[-2] == "datasets")):
+        raw = yaml.safe_load(allowed[name].read_text(encoding="utf-8"))
+        return CalibrationDataset.model_validate(raw)
+    raise ValueError(f"Dataset not found in allowed directory 'datasets': {path}")
 
 
 def _heuristic_judge(sample: CalibrationSample) -> JudgeVerdict:
