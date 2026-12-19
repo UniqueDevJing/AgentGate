@@ -474,12 +474,12 @@
         updateEnvBadge(baseline, candidate);
 
         const [rBase, rCand] = await Promise.all([
-          postJson('/runs', { suite_path, target: baseline, redteam }),
-          postJson('/runs', { suite_path, target: candidate, redteam }),
+          postJson('runs', { suite_path, target: baseline, redteam }),
+          postJson('runs', { suite_path, target: candidate, redteam }),
         ]);
         const [diff, mdRes] = await Promise.all([
-          postJson('/compare', { baseline_run_id: rBase.run_id, candidate_run_id: rCand.run_id }),
-          postJson('/compare/markdown', { baseline_run_id: rBase.run_id, candidate_run_id: rCand.run_id }),
+          postJson('compare', { baseline_run_id: rBase.run_id, candidate_run_id: rCand.run_id }),
+          postJson('compare/markdown', { baseline_run_id: rBase.run_id, candidate_run_id: rCand.run_id }),
         ]);
         lastBase = rBase; lastCand = rCand; lastDiff = diff; lastMd = mdRes.markdown;
         expandedId = diff.cases.find(c => c.status === 'regressed')?.case_id || null;
@@ -514,7 +514,7 @@
       showErr('');
       const btn = $('run-sim-btn'); btn.disabled = true;
       try {
-        const res = await postJson('/simulate', {
+        const res = await postJson('simulate', {
           persona_id: $('sim-persona').value,
           target: $('sim-target').value.trim(),
         });
@@ -543,7 +543,7 @@
       showErr('');
       const btn = $('run-cal-btn'); btn.disabled = true;
       try {
-        const r = await postJson('/judge/calibrate', {
+        const r = await postJson('judge/calibrate', {
           dataset_path: $('cal-dataset').value.trim(),
           min_kappa: Number($('cal-kappa').value),
         });
