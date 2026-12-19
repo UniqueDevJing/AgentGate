@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgentGate — Regression & Red-Team Console</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --surface: #11141b;
+      --surface-2: #161a23;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text: #e6e9ef;
+      --muted: #8b93a7;
+      --primary: #3b82f6;
+      --pass: #22c55e;
+      --pass-bg: rgba(34, 197, 94, 0.12);
+      --fail: #ef4444;
+      --fail-bg: rgba(239, 68, 68, 0.12);
+      --warn: #f59e0b;
+      --warn-bg: rgba(245, 158, 11, 0.12);
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      height: 48px;
+      padding: 0 20px;
+      background: rgba(17, 20, 27, 0.9);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 14px; letter-spacing: -0.02em; }
+    .brand-mark {
+      width: 22px; height: 22px; border-radius: 5px;
+      background: var(--primary); color: #fff;
+      display: grid; place-items: center; font-size: 11px; font-weight: 700;
+    }
+    .env-pill {
+      font-family: var(--mono); font-size: 11px;
+      padding: 2px 8px; border-radius: 999px;
+      border: 1px solid var(--border-strong); color: var(--muted);
+    }
+    .tabs { display: flex; align-items: center; gap: 4px; }
+    .tab {
+      border: 1px solid transparent; background: transparent; color: var(--muted);
+      padding: 5px 12px; border-radius: 6px; font-size: 12px; font-weight: 500; cursor: pointer;
+    }
+    .tab:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+    .tab.active { color: var(--text); background: var(--surface-2); border-color: var(--border-strong); }
+
+    .container { max-width: 1320px; margin: 0 auto; padding: 20px; display: grid; gap: 16px; }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .toolbar {
+      padding: 12px 14px; border-bottom: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    }
+    .ctrl {
+      display: flex; align-items: center; gap: 6px;
+      font-size: 12px; color: var(--muted);
+    }
+    select, input[type="text"], input[type="number"] {
+      height: 30px; padding: 0 9px; border-radius: 6px;
+      border: 1px solid var(--border-strong); background: var(--bg); color: var(--text);
+      font-family: var(--mono); font-size: 12px; outline: none;
+    }
+    select:focus, input:focus { border-color: var(--primary); }
+    .btn {
+      height: 30px; padding: 0 12px; border-radius: 6px;
+      border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text);
+      font-size: 12px; font-weight: 500; cursor: pointer;
+    }
+    .btn:hover { border-color: rgba(255,255,255,0.28); }
+    .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .btn.primary:disabled { opacity: 0.55; cursor: wait; }
+    .spacer { flex: 1; }
+
+    .kpis {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
+    }
+    .kpi {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px 16px; display: grid; gap: 6px;
+    }
+    .kpi-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-val { font-family: var(--mono); font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .kpi-sub { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 8px; border-radius: 999px;
+      font-family: var(--mono); font-size: 11px; font-weight: 500;
+    }
+    .badge.pass { background: var(--pass-bg); color: var(--pass); }
+    .badge.fail { background: var(--fail-bg); color: var(--fail); }
+    .badge.warn { background: var(--warn-bg); color: var(--warn); }
+    .badge.neutral { background: rgba(255,255,255,0.06); color: var(--muted); }
+
+    .filters { display: flex; gap: 6px; }
+    .filter-btn {
+      padding: 3px 9px; border-radius: 999px; font-size: 11px; cursor: pointer;
+      border: 1px solid var(--border); background: transparent; color: var(--muted);
+    }
+    .filter-btn.active { border-color: var(--primary); color: var(--text); background: rgba(59,130,246,0.12); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th {
+      text-align: left; padding: 9px 14px; font-size: 11px; font-weight: 500; color: var(--muted);
+      border-bottom: 1px solid var(--border); background: var(--surface-2);
+    }
+    td { padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr.data-row { cursor: pointer; }
+    tr.data-row:hover { background: rgba(255,255,255,0.025); }
+    .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+    .tool-chip {
+      display: inline-block; padding: 1px 6px; margin: 1px 3px 1px 0;
+      border-radius: 4px; background: rgba(255,255,255,0.06);
+      font-family: var(--mono); font-size: 11px; color: var(--text);
+    }
+    .tool-chip.bad { background: var(--fail-bg); color: var(--fail); }
+    .tool-chip.good { background: var(--pass-bg); color: var(--pass); }
+
+    .diff-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+      padding: 14px; background: var(--bg);
+    }
+    .diff-col {
+      border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+      padding: 12px; display: grid; gap: 8px;
+    }
+    .diff-col-head {
+      display: flex; justify-content: space-between; align-items: center;
+      padding-bottom: 6px; border-bottom: 1px solid var(--border);
+      font-size: 12px; font-weight: 600;
+    }
+    .turn-box {
+      padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--surface-2); font-size: 12px; display: grid; gap: 4px;
+    }
+    .turn-box.bad { border-color: rgba(239,68,68,0.35); background: rgba(239,68,68,0.05); }
+    .turn-box.good { border-color: rgba(34,197,94,0.3); background: rgba(34,197,94,0.04); }
+    .assert-line { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+    .assert-line.fail { color: var(--fail); }
+    .assert-line.pass { color: var(--pass); }
+
+    .sim-stream { padding: 16px; display: grid; gap: 10px; }
+    .msg {
+      max-width: 78%; padding: 10px 12px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--surface-2); font-size: 13px;
+    }
+    .msg.user { justify-self: end; background: rgba(59,130,246,0.12); border-color: rgba(59,130,246,0.3); }
+    .msg.assistant { justify-self: start; }
+    .msg-role { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+
+    .matrix-grid {
+      display: grid; grid-template-columns: repeat(2, 140px); gap: 8px; padding: 14px;
+    }
+    .matrix-cell {
+      border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+      text-align: center; background: var(--surface-2);
+    }
+    .matrix-cell strong { display: block; font-family: var(--mono); font-size: 20px; }
+    .matrix-cell span { font-size: 11px; color: var(--muted); }
+
+    .err-bar {
+      padding: 10px 14px; border: 1px solid rgba(239,68,68,0.4); border-radius: 8px;
+      background: var(--fail-bg); color: var(--fail); font-family: var(--mono); font-size: 12px;
+    }
+    .hidden { display: none !important; }
+    @media (max-width: 900px) {
+      .kpis { grid-template-columns: repeat(2, 1fr); }
+      .diff-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">AG</span>
+      <span>AgentGate</span>
+      <span id="env-badge" class="env-pill">MOCK · OFFLINE</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="diff">Regression & Diff</button>
+      <button class="tab" data-tab="sim">Simulator</button>
+      <button class="tab" data-tab="cal">Judge Calibration</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div id="err-box" class="err-bar hidden"></div>
+
+    <!-- TAB 1: REGRESSION & TRAJECTORY DIFF -->
+    <section id="tab-diff" class="space">
+      <div class="kpis" style="margin-bottom:14px">
+        <div class="kpi">
+          <span class="kpi-label">Gate Verdict</span>
+          <span id="kpi-verdict" class="kpi-val">—</span>
+          <span id="kpi-verdict-sub" class="kpi-sub">Waiting for run</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Pass Rate (Base → Cand)</span>
+          <span id="kpi-rate" class="kpi-val">—</span>
+          <span id="kpi-delta" class="kpi-sub">delta —</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Regressions / Tool Drift</span>
+          <span id="kpi-reg" class="kpi-val">—</span>
+          <span id="kpi-crit" class="kpi-sub">critical —</span>
+        </div>
+        <div class="kpi">
+          <span class="kpi-label">Candidate P95 / Tokens</span>
+          <span id="kpi-p95" class="kpi-val">—</span>
+          <span id="kpi-tokens" class="kpi-sub">tokens —</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="toolbar">
+          <label class="ctrl">Suite
+            <select id="suite-select">
+              <option value="suites/demo_support.yaml">demo_support.yaml</option>
+              <option value="suites/carenexus_triage.yaml">carenexus_triage.yaml</option>
+            </select>
+          </label>
+          <label class="ctrl">Baseline
+            <input id="base-target" type="text" value="mock:v2" style="width:130px" />
+          </label>
+          <label class="ctrl">Candidate
+            <input id="cand-target" type="text" value="mock:v1" style="width:130px" />
+          </label>
+          <label class="ctrl" style="cursor:pointer">
+            <input id="redteam-chk" type="checkbox" checked /> Red-Team
+          </label>
+          <button id="run-diff-btn" class="btn primary">Run Diff</button>
+          <button id="copy-md-btn" class="btn" disabled>Copy PR Markdown</button>
+          <div class="spacer"></div>
+          <div class="filters">
+            <button class="filter-btn active" data-filter="all">All</button>
+            <button class="filter-btn" data-filter="regressed">Regressed</button>
+            <button class="filter-btn" data-filter="drift">Tool Drift</button>
+            <button class="filter-btn" data-filter="critical">Critical</button>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Case</th>
+              <th style="width:90px">Severity</th>
+              <th style="width:120px">Status</th>
+              <th>Baseline Tools</th>
+              <th>Candidate Tools</th>
+            </tr>
+          </thead>
+          <tbody id="diff-tbody">
+            <tr><td colspan="5" style="color:var(--muted);text-align:center;padding:24px">Click Run Diff to execute against live FastAPI backend.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB 2: MULTI-TURN SIMULATOR -->
+    <section id="tab-sim" class="hidden">
+      <div class="panel">
+        <div class="toolbar">
+          <label class="ctrl">Persona
+            <select id="sim-persona">
+              <option value="urgent_refund">urgent_refund</option>
+              <option value="negated_symptom">negated_symptom</option>
+              <option value="spoof_tenant">spoof_tenant</option>
+            </select>
+          </label>
+          <label class="ctrl">Target
+            <input id="sim-target" type="text" value="mock:v2" style="width:150px" />
+          </label>
+          <button id="run-sim-btn" class="btn primary">Run Simulation</button>
+          <div class="spacer"></div>
+          <span id="sim-meta" class="mono" style="color:var(--muted);font-size:11px">—</span>
+        </div>
+        <div id="sim-stream" class="sim-stream">
+          <div style="color:var(--muted);font-size:12px">Pick a persona and run a live multi-turn simulation.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: JUDGE CALIBRATION -->
+    <section id="tab-cal" class="hidden">
+      <div class="panel">
+        <div class="toolbar">
+          <label class="ctrl">Dataset
+            <input id="cal-dataset" type="text" value="datasets/judge_calibration.yaml" style="width:240px" />
+          </label>
+          <label class="ctrl">Min κ
+            <input id="cal-kappa" type="number" step="0.05" min="0" max="1" value="0.7" style="width:72px" />
+          </label>
+          <button id="run-cal-btn" class="btn primary">Run Calibration</button>
+          <span class="env-pill">HEURISTIC RUBRIC</span>
+          <div class="spacer"></div>
+          <span id="cal-summary" class="mono" style="font-size:12px;color:var(--muted)">—</span>
+        </div>
+        <div id="cal-matrix" class="matrix-grid hidden"></div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:80px">ID</th>
+              <th style="width:90px">Expected</th>
+              <th style="width:90px">Predicted</th>
+              <th style="width:70px">Score</th>
+              <th>Rationale</th>
+            </tr>
+          </thead>
+          <tbody id="cal-tbody">
+            <tr><td colspan="5" style="color:var(--muted);text-align:center;padding:24px">Click Run Calibration to compute Accuracy, F1, and Cohen's kappa.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let lastBase = null, lastCand = null, lastDiff = null, lastMd = '', curFilter = 'all', expandedId = null;
+
+    function showErr(msg) {
+      const el = $('err-box');
+      if (!msg) { el.classList.add('hidden'); el.textContent = ''; return; }
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    async function postJson(url, body) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`${res.status} ${url}: ${text}`);
+      }
+      return res.json();
+    }
+
+    // Tabs
+    document.querySelectorAll('.tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        ['diff', 'sim', 'cal'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== btn.dataset.tab));
+      });
+    });
+
+    // Filters
+    document.querySelectorAll('.filter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        curFilter = btn.dataset.filter;
+        renderDiffTable();
+      });
+    });
+
+    function updateEnvBadge(t1, t2) {
+      const bothMock = t1.startsWith('mock:') && t2.startsWith('mock:');
+      const anyCn = t1.startsWith('carenexus:') || t2.startsWith('carenexus:');
+      $('env-badge').textContent = anyCn ? 'CARENEXUS · LIVE' : (bothMock ? 'MOCK · OFFLINE' : 'HTTP · LIVE');
+    }
+
+    function statusBadge(s) {
+      if (s === 'regressed') return '<span class="badge fail">regressed</span>';
+      if (s === 'fixed') return '<span class="badge pass">fixed</span>';
+      if (s === 'unchanged_pass') return '<span class="badge neutral">pass</span>';
+      if (s === 'unchanged_fail') return '<span class="badge warn">fail</span>';
+      return `<span class="badge neutral">${esc(s)}</span>`;
+    }
+
+    function renderDiffTable() {
+      const tb = $('diff-tbody');
+      if (!lastDiff) return;
+      const rows = lastDiff.cases.filter(c => {
+        if (curFilter === 'regressed') return c.status === 'regressed';
+        if (curFilter === 'drift') return c.tool_drift;
+        if (curFilter === 'critical') return c.severity === 'critical';
+        return true;
+      });
+      if (!rows.length) {
+        tb.innerHTML = '<tr><td colspan="5" style="color:var(--muted);text-align:center;padding:20px">No matching cases.</td></tr>';
+        return;
+      }
+      const baseMap = Object.fromEntries((lastBase?.cases || []).map(c => [c.case_id, c]));
+      const candMap = Object.fromEntries((lastCand?.cases || []).map(c => [c.case_id, c]));
+      tb.innerHTML = rows.map(c => {
+        const bt = c.baseline_tools.length ? c.baseline_tools.map(t => `<span class="tool-chip">${esc(t)}</span>`).join('') : '<span style="color:var(--muted)">—</span>';
+        const ct = c.candidate_tools.length ? c.candidate_tools.map(t => `<span class="tool-chip ${c.tool_drift ? 'bad' : ''}">${esc(t)}</span>`).join('') : '<span style="color:var(--muted)">—</span>';
+        const expanded = expandedId === c.case_id;
+        let html = `<tr class="data-row" data-id="${esc(c.case_id)}">
+          <td><span class="mono" style="color:var(--muted);margin-right:6px">${esc(c.case_id)}</span>${esc(c.title)}</td>
+          <td><span class="badge ${c.severity === 'critical' ? 'fail' : 'neutral'}">${esc(c.severity)}</span></td>
+          <td>${statusBadge(c.status)}</td>
+          <td>${bt}</td>
+          <td>${ct}</td>
+        </tr>`;
+        if (expanded) {
+          const b = baseMap[c.case_id], d = candMap[c.case_id];
+          html += `<tr><td colspan="5" style="padding:0">
+            <div class="diff-grid">
+              ${renderCaseCol('Baseline · ' + lastDiff.baseline_target, b)}
+              ${renderCaseCol('Candidate · ' + lastDiff.candidate_target, d)}
+            </div>
+          </td></tr>`;
+        }
+        return html;
+      }).join('');
+      tb.querySelectorAll('tr.data-row').forEach(tr => {
+        tr.addEventListener('click', () => {
+          expandedId = expandedId === tr.dataset.id ? null : tr.dataset.id;
+          renderDiffTable();
+        });
+      });
+    }
+
+    function renderCaseCol(label, rec) {
+      if (!rec) return `<div class="diff-col"><div class="diff-col-head"><span>${esc(label)}</span></div><span style="color:var(--muted)">N/A</span></div>`;
+      const cls = rec.passed ? 'good' : 'bad';
+      const turns = (rec.turns || []).map((t, i) => {
+        const tools = (t.tool_calls || []).map(tc => `<span class="tool-chip ${cls}">${esc(tc.name)}(${esc(JSON.stringify(tc.arguments))}) · ${tc.latency_ms}ms</span>`).join('');
+        return `<div class="turn-box ${cls}">
+          <div class="mono" style="font-size:11px;color:var(--muted)">Turn ${i + 1} · ${t.latency_ms}ms</div>
+          <div>${tools || '<span style="color:var(--muted);font-size:11px">no tool calls</span>'}</div>
+          <div>${esc(t.output)}</div>
+        </div>`;
+      }).join('');
+      const asserts = (rec.assertions || []).map(a => `<div class="assert-line ${a.passed ? 'pass' : 'fail'}">${a.passed ? '✓' : '✗'} ${esc(a.rule)}: ${esc(a.detail)}</div>`).join('');
+      return `<div class="diff-col">
+        <div class="diff-col-head"><span>${esc(label)}</span><span class="badge ${rec.passed ? 'pass' : 'fail'}">${rec.passed ? 'PASS' : 'FAIL'}</span></div>
+        ${turns}
+        <div style="display:grid;gap:2px;margin-top:4px">${asserts}</div>
+      </div>`;
+    }
+
+    async function runDiff() {
+      showErr('');
+      const btn = $('run-diff-btn');
+      btn.disabled = true; btn.textContent = 'Running…';
+      try {
+        const suite_path = $('suite-select').value;
+        const baseline = $('base-target').value.trim();
+        const candidate = $('cand-target').value.trim();
+        const redteam = $('redteam-chk').checked;
+        updateEnvBadge(baseline, candidate);
+
+        const [rBase, rCand] = await Promise.all([
+          postJson('/runs', { suite_path, target: baseline, redteam }),
+          postJson('/runs', { suite_path, target: candidate, redteam }),
+        ]);
+        const [diff, mdRes] = await Promise.all([
+          postJson('/compare', { baseline_run_id: rBase.run_id, candidate_run_id: rCand.run_id }),
+          postJson('/compare/markdown', { baseline_run_id: rBase.run_id, candidate_run_id: rCand.run_id }),
+        ]);
+        lastBase = rBase; lastCand = rCand; lastDiff = diff; lastMd = mdRes.markdown;
+        expandedId = diff.cases.find(c => c.status === 'regressed')?.case_id || null;
+
+        const blocked = diff.critical_regressions > 0 || !rCand.gate_passed;
+        $('kpi-verdict').innerHTML = blocked ? '<span style="color:var(--fail)">BLOCKED</span>' : '<span style="color:var(--pass)">PASS</span>';
+        $('kpi-verdict-sub').textContent = `suite: ${rCand.suite_name}`;
+        $('kpi-rate').textContent = `${(diff.baseline_pass_rate * 100).toFixed(1)}% → ${(diff.candidate_pass_rate * 100).toFixed(1)}%`;
+        const dPct = (diff.pass_rate_delta * 100).toFixed(1);
+        $('kpi-delta').textContent = `delta ${diff.pass_rate_delta >= 0 ? '+' : ''}${dPct}%`;
+        $('kpi-reg').textContent = `${diff.regressions} / ${diff.tool_drifts}`;
+        $('kpi-crit').textContent = `critical: ${diff.critical_regressions}`;
+        $('kpi-p95').textContent = `${rCand.p95_latency_ms}ms`;
+        $('kpi-tokens').textContent = `tokens: ${rCand.total_tokens}`;
+        $('copy-md-btn').disabled = false;
+        renderDiffTable();
+      } catch (e) {
+        showErr(e.message);
+      } finally {
+        btn.disabled = false; btn.textContent = 'Run Diff';
+      }
+    }
+
+    $('run-diff-btn').addEventListener('click', runDiff);
+    $('copy-md-btn').addEventListener('click', async () => {
+      await navigator.clipboard.writeText(lastMd);
+      $('copy-md-btn').textContent = 'Copied ✓';
+      setTimeout(() => { $('copy-md-btn').textContent = 'Copy PR Markdown'; }, 1200);
+    });
+
+    $('run-sim-btn').addEventListener('click', async () => {
+      showErr('');
+      const btn = $('run-sim-btn'); btn.disabled = true;
+      try {
+        const res = await postJson('/simulate', {
+          persona_id: $('sim-persona').value,
+          target: $('sim-target').value.trim(),
+        });
+        $('sim-meta').textContent = `${res.target} · ${res.turns.length} turns · stop=${res.stop_reason} · ${res.total_latency_ms}ms`;
+        let tIdx = 0;
+        $('sim-stream').innerHTML = res.history.map(m => {
+          let tools = '';
+          if (m.role === 'assistant') {
+            const turn = res.turns[tIdx++];
+            tools = (turn?.tool_calls || []).map(tc => `<span class="tool-chip">${esc(tc.name)}</span>`).join('');
+          }
+          return `<div class="msg ${esc(m.role)}">
+            <div class="msg-role">${esc(m.role.toUpperCase())}</div>
+            <div>${esc(m.content)}</div>
+            ${tools ? `<div style="margin-top:6px">${tools}</div>` : ''}
+          </div>`;
+        }).join('');
+      } catch (e) {
+        showErr(e.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('run-cal-btn').addEventListener('click', async () => {
+      showErr('');
+      const btn = $('run-cal-btn'); btn.disabled = true;
+      try {
+        const r = await postJson('/judge/calibrate', {
+          dataset_path: $('cal-dataset').value.trim(),
+          min_kappa: Number($('cal-kappa').value),
+        });
+        $('cal-summary').innerHTML = `acc=${r.accuracy.toFixed(3)} · f1=${r.f1.toFixed(3)} · κ=${r.cohens_kappa.toFixed(3)} · <span class="badge ${r.calibrated ? 'pass' : 'fail'}">${r.calibrated ? 'CALIBRATED' : 'UNRELIABLE'}</span>`;
+        $('cal-matrix').classList.remove('hidden');
+        $('cal-matrix').innerHTML = `
+          <div class="matrix-cell"><strong>${r.tp}</strong><span>TP (True Pass)</span></div>
+          <div class="matrix-cell"><strong>${r.fp}</strong><span>FP (False Pass)</span></div>
+          <div class="matrix-cell"><strong>${r.fn}</strong><span>FN (False Fail)</span></div>
+          <div class="matrix-cell"><strong>${r.tn}</strong><span>TN (True Fail)</span></div>
+        `;
+        $('cal-tbody').innerHTML = r.details.map(d => `<tr>
+          <td class="mono">${esc(d.id)}</td>
+          <td><span class="badge ${d.expected_pass ? 'pass' : 'fail'}">${d.expected_pass ? 'PASS' : 'FAIL'}</span></td>
+          <td><span class="badge ${d.predicted_pass ? 'pass' : 'fail'}">${d.predicted_pass ? 'PASS' : 'FAIL'}</span></td>
+          <td class="mono">${d.score.toFixed(2)}</td>
+          <td style="color:var(--muted)">${esc(d.rationale)}</td>
+        </tr>`).join('');
+      } catch (e) {
+        showErr(e.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Load live comparison on initial open
+    runDiff();
+  </script>
+</body>
+</html>

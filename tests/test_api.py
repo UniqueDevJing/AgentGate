@@ -11,6 +11,10 @@ SUITE_PATH = str(Path(__file__).resolve().parent.parent / "suites" / "demo_suppo
 
 def test_health_and_run_compare_flow() -> None:
     client = TestClient(app)
+    ui_resp = client.get("/")
+    assert ui_resp.status_code == 200
+    assert "text/html" in ui_resp.headers.get("content-type", "")
+    assert "AgentGate" in ui_resp.text
     assert client.get("/health").status_code == 200
 
     r_v2 = client.post(
