@@ -1,5 +1,7 @@
 # AgentGate
 
+**[Live Console](http://182.92.240.104/agentgate/) · [PR Gate Demo (#1)](https://github.com/UniqueDevJing/AgentGate/pull/1) · [Health Check](http://182.92.240.104/agentgate/health)**
+
 **General-purpose AI Agent red-teaming, trajectory replay, and CI/CD regression gate platform** built with **Python + FastAPI**.
 
 AgentGate treats AI agents as untrusted distributed systems: instead of eyeballing a few chat replies, it runs multi-turn scenarios and adversarial mutations against any HTTP/SSE/MCP agent, records full tool-call trajectories, enforces deterministic safety/regression assertions first, compares `v1` vs `v2` drift, and fails CI builds (`exit 1`) on critical regressions.
