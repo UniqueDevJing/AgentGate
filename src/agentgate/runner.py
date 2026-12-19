@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from .adapters.base import TargetAdapter
+from .adapters.carenexus_adapter import CareNexusAdapter
 from .adapters.http_adapter import HttpTargetAdapter
 from .adapters.mock_agent import MockSupportAgent
 from .assertions.deterministic import evaluate_assertions
@@ -29,11 +30,13 @@ def load_suite(path: str | Path) -> TestSuite:
 
 
 def resolve_adapter(target: str) -> TargetAdapter:
-    """Create a TargetAdapter from a target URI (mock:v1, mock:v2, http://...)."""
+    """Create a TargetAdapter from a target URI (mock:v1, mock:v2, carenexus:http://..., http://...)."""
     if target == "mock:v1":
         return MockSupportAgent(version="v1")
     if target == "mock:v2":
         return MockSupportAgent(version="v2")
+    if target.startswith("carenexus:"):
+        return CareNexusAdapter(target.removeprefix("carenexus:"))
     if target.startswith("http://") or target.startswith("https://"):
         return HttpTargetAdapter(target)
     raise ValueError(f"Unsupported target URI: {target}")
