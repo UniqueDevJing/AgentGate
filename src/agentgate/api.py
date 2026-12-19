@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from .adapters.mock_agent import MockSupportAgent
@@ -23,6 +25,12 @@ app = FastAPI(
 )
 
 _RUN_STORE: dict[str, RunReport] = {}
+_STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
+
+
+@app.get("/", include_in_schema=False)
+async def console_ui() -> FileResponse:
+    return FileResponse(_STATIC_INDEX, media_type="text/html")
 
 
 class RunRequest(BaseModel):
