@@ -32,6 +32,11 @@ agentgate gate --suite suites/demo_support.yaml --target mock:v2
 
 # Start the FastAPI server
 uvicorn agentgate.api:app --reload
+
+# Run against a live CareNexus backend (CSRF + HttpOnly cookie + SSE + evidence trajectory)
+export CARENEXUS_USERNAME="your_patient_account"
+export CARENEXUS_PASSWORD="your_password"
+agentgate gate --suite suites/carenexus_triage.yaml --target carenexus:http://127.0.0.1:8080
 ```
 
 ## Suites Included
