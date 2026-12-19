@@ -11,7 +11,7 @@ permissions:
   pull-requests: write
 
 env:
-  AGENTGATE_TARGET: mock:v2
+  AGENTGATE_TARGET: mock:v1
 
 jobs:
   test-and-gate:
