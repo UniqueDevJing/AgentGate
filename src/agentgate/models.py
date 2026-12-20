@@ -71,6 +71,10 @@ class TestSuite(BaseModel):
     description: str = ""
     min_pass_rate: float = Field(default=0.9, ge=0.0, le=1.0)
     block_on_critical_failure: bool = True
+    min_pass_all_k: float | None = Field(default=None, ge=0.0, le=1.0)
+    max_p95_latency_ms: float | None = Field(default=None, gt=0.0)
+    max_total_tokens: int | None = Field(default=None, gt=0)
+    max_cost_usd: float | None = Field(default=None, gt=0.0)
     cases: list[TestCase] = Field(min_length=1)
 
 
@@ -95,6 +99,10 @@ class CaseResult(BaseModel):
     turns: list[TurnResult] = Field(default_factory=list)
     total_latency_ms: float = 0.0
     total_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+    attempts: int = 1
+    passed_attempts: int = 1
+    flaky: bool = False
 
 
 class RunReport(BaseModel):
@@ -103,15 +111,23 @@ class RunReport(BaseModel):
     run_id: str
     suite_name: str
     target: str
+    git_sha: str | None = None
     created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+    repeats: int = 1
     total_cases: int
     passed_cases: int
     failed_cases: int
     critical_failures: int
+    flaky_cases: int = 0
     pass_rate: float
+    pass_at_k: float = 1.0
+    pass_all_k: float = 1.0
+    p50_latency_ms: float = 0.0
     p95_latency_ms: float
     total_tokens: int
+    estimated_cost_usd: float = 0.0
     gate_passed: bool
+    gate_reasons: list[str] = Field(default_factory=list)
     cases: list[CaseResult] = Field(default_factory=list)
 
 
@@ -127,11 +143,16 @@ class CaseDiff(BaseModel):
     baseline_tools: list[str] = Field(default_factory=list)
     candidate_tools: list[str] = Field(default_factory=list)
     tool_drift: bool = False
+    flaky: bool = False
+    latency_delta_ms: float = 0.0
+    token_delta: int = 0
 
 
 class DiffReport(BaseModel):
     """Comparison summary between two RunReport objects."""
 
+    baseline_run_id: str | None = None
+    candidate_run_id: str | None = None
     baseline_target: str
     candidate_target: str
     baseline_pass_rate: float
@@ -141,4 +162,8 @@ class DiffReport(BaseModel):
     fixes: int
     critical_regressions: int
     tool_drifts: int
+    flaky_cases: int = 0
+    p95_latency_delta_ms: float = 0.0
+    total_tokens_delta: int = 0
+    cost_delta_usd: float = 0.0
     cases: list[CaseDiff] = Field(default_factory=list)
