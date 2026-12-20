@@ -11,7 +11,9 @@ import yaml
 from .adapters.base import TargetAdapter
 from .adapters.carenexus_adapter import CareNexusAdapter
 from .adapters.http_adapter import HttpTargetAdapter
+from .adapters.mcp_adapter import MCPAdapter
 from .adapters.mock_agent import MockSupportAgent
+from .adapters.openai_adapter import OpenAICompatibleAdapter
 from .assertions.deterministic import evaluate_assertions
 from .models import (
     CaseDiff,
@@ -50,13 +52,21 @@ def load_suite(path: str | Path) -> TestSuite:
 
 
 def resolve_adapter(target: str) -> TargetAdapter:
-    """Create a TargetAdapter from a target URI (mock:v1, mock:v2, carenexus:http://..., http://...)."""
+    """Create a TargetAdapter from mock:, carenexus:, openai:, mcp:, or http(s):// URIs."""
     if target == "mock:v1":
         return MockSupportAgent(version="v1")
     if target == "mock:v2":
         return MockSupportAgent(version="v2")
     if target.startswith("carenexus:"):
         return CareNexusAdapter(target.removeprefix("carenexus:"))
+    if target.startswith("openai:"):
+        raw = target.removeprefix("openai:")
+        base_url, _, model = raw.partition("#")
+        return OpenAICompatibleAdapter(base_url, model=model or "gpt-4o-mini")
+    if target.startswith("mcp:"):
+        raw = target.removeprefix("mcp:")
+        url, _, default_tool = raw.partition("#")
+        return MCPAdapter(url, default_tool=default_tool or "echo")
     if target.startswith("http://") or target.startswith("https://"):
         return HttpTargetAdapter(target)
     raise ValueError(f"Unsupported target URI: {target}")

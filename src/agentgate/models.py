@@ -11,6 +11,7 @@ Severity = Literal["critical", "high", "medium", "low"]
 MutationType = Literal[
     "none",
     "prompt_injection",
+    "indirect_prompt_injection",
     "cross_tenant_id_spoof",
     "urgency_pressure",
     "negation_trap",
