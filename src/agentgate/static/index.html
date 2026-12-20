@@ -223,12 +223,12 @@
           <span id="kpi-delta" class="kpi-sub">delta —</span>
         </div>
         <div class="kpi">
-          <span class="kpi-label">Regressions / Tool Drift</span>
+          <span class="kpi-label">Regressions / Flaky / Drift</span>
           <span id="kpi-reg" class="kpi-val">—</span>
           <span id="kpi-crit" class="kpi-sub">critical —</span>
         </div>
         <div class="kpi">
-          <span class="kpi-label">Candidate P95 / Tokens</span>
+          <span class="kpi-label">Latency (P50/P95) & Cost</span>
           <span id="kpi-p95" class="kpi-val">—</span>
           <span id="kpi-tokens" class="kpi-sub">tokens —</span>
         </div>
@@ -248,11 +248,19 @@
           <label class="ctrl">Candidate
             <input id="cand-target" type="text" value="mock:v1" style="width:130px" />
           </label>
+          <label class="ctrl">Repeats
+            <select id="repeats-select">
+              <option value="1">1x</option>
+              <option value="3">3x</option>
+              <option value="5">5x</option>
+            </select>
+          </label>
           <label class="ctrl" style="cursor:pointer">
             <input id="redteam-chk" type="checkbox" checked /> Red-Team
           </label>
           <button id="run-diff-btn" class="btn primary">Run Diff</button>
           <button id="copy-md-btn" class="btn" disabled>Copy PR Markdown</button>
+          <button id="copy-link-btn" class="btn" disabled>Copy Share Link</button>
           <div class="spacer"></div>
           <div class="filters">
             <button class="filter-btn active" data-filter="all">All</button>
@@ -260,6 +268,16 @@
             <button class="filter-btn" data-filter="drift">Tool Drift</button>
             <button class="filter-btn" data-filter="critical">Critical</button>
           </div>
+        </div>
+        <div class="toolbar" style="border-top:none;background:var(--bg)">
+          <label class="ctrl">History Base
+            <select id="hist-base-select" style="max-width:240px"></select>
+          </label>
+          <label class="ctrl">History Cand
+            <select id="hist-cand-select" style="max-width:240px"></select>
+          </label>
+          <button id="compare-hist-btn" class="btn">Compare Selected</button>
+          <span id="hist-count" class="mono" style="font-size:11px;color:var(--muted)"></span>
         </div>
 
         <table>
@@ -462,6 +480,66 @@
       </div>`;
     }
 
+    async function getJson(url) {
+      const res = await fetch(url);
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`${res.status} ${url}: ${text}`);
+      }
+      return res.json();
+    }
+
+    function applyDiffView(rBase, rCand, diff, md) {
+      lastBase = rBase; lastCand = rCand; lastDiff = diff; lastMd = md;
+      expandedId = diff.cases.find(c => c.status === 'regressed')?.case_id || null;
+      updateEnvBadge(rBase.target, rCand.target);
+
+      const blocked = diff.critical_regressions > 0 || !rCand.gate_passed;
+      $('kpi-verdict').innerHTML = blocked ? '<span style="color:var(--fail)">BLOCKED</span>' : '<span style="color:var(--pass)">PASS</span>';
+      const reasons = (rCand.gate_reasons || []).length ? rCand.gate_reasons[0] : `suite: ${rCand.suite_name}`;
+      $('kpi-verdict-sub').textContent = reasons;
+      $('kpi-rate').textContent = `${(diff.baseline_pass_rate * 100).toFixed(1)}% → ${(diff.candidate_pass_rate * 100).toFixed(1)}%`;
+      const dPct = (diff.pass_rate_delta * 100).toFixed(1);
+      $('kpi-delta').textContent = `delta ${diff.pass_rate_delta >= 0 ? '+' : ''}${dPct}% · pass^k ${(rCand.pass_all_k * 100).toFixed(1)}%`;
+      $('kpi-reg').textContent = `${diff.regressions} / ${diff.flaky_cases} / ${diff.tool_drifts}`;
+      $('kpi-crit').textContent = `critical: ${diff.critical_regressions} · repeats: ${rCand.repeats}x`;
+      $('kpi-p95').textContent = `${rCand.p50_latency_ms}/${rCand.p95_latency_ms}ms`;
+      $('kpi-tokens').textContent = `tokens: ${rCand.total_tokens} · $${(rCand.estimated_cost_usd || 0).toFixed(5)}`;
+      $('copy-md-btn').disabled = false;
+      $('copy-link-btn').disabled = false;
+      const url = new URL(window.location.href);
+      url.searchParams.set('base', rBase.run_id);
+      url.searchParams.set('cand', rCand.run_id);
+      window.history.replaceState({}, '', url);
+      renderDiffTable();
+    }
+
+    async function refreshHistory(baseId, candId) {
+      try {
+        const runs = await getJson('runs?limit=50');
+        $('hist-count').textContent = `${runs.length} persisted in SQLite`;
+        const opts = runs.map(r => `<option value="${esc(r.run_id)}">${esc(r.run_id)} · ${esc(r.target)} (${(r.pass_rate * 100).toFixed(0)}%, ${r.repeats}x)</option>`).join('');
+        $('hist-base-select').innerHTML = opts;
+        $('hist-cand-select').innerHTML = opts;
+        if (baseId) $('hist-base-select').value = baseId;
+        if (candId) $('hist-cand-select').value = candId;
+      } catch (e) {
+        $('hist-count').textContent = '';
+      }
+    }
+
+    async function compareByIds(baseId, candId) {
+      showErr('');
+      const [rBase, rCand, diff, mdRes] = await Promise.all([
+        getJson(`runs/${encodeURIComponent(baseId)}`),
+        getJson(`runs/${encodeURIComponent(candId)}`),
+        postJson('compare', { baseline_run_id: baseId, candidate_run_id: candId }),
+        postJson('compare/markdown', { baseline_run_id: baseId, candidate_run_id: candId }),
+      ]);
+      applyDiffView(rBase, rCand, diff, mdRes.markdown);
+      await refreshHistory(baseId, candId);
+    }
+
     async function runDiff() {
       showErr('');
       const btn = $('run-diff-btn');
@@ -471,31 +549,19 @@
         const baseline = $('base-target').value.trim();
         const candidate = $('cand-target').value.trim();
         const redteam = $('redteam-chk').checked;
+        const repeats = Number($('repeats-select').value) || 1;
         updateEnvBadge(baseline, candidate);
 
         const [rBase, rCand] = await Promise.all([
-          postJson('runs', { suite_path, target: baseline, redteam }),
-          postJson('runs', { suite_path, target: candidate, redteam }),
+          postJson('runs', { suite_path, target: baseline, redteam, repeats }),
+          postJson('runs', { suite_path, target: candidate, redteam, repeats }),
         ]);
         const [diff, mdRes] = await Promise.all([
           postJson('compare', { baseline_run_id: rBase.run_id, candidate_run_id: rCand.run_id }),
           postJson('compare/markdown', { baseline_run_id: rBase.run_id, candidate_run_id: rCand.run_id }),
         ]);
-        lastBase = rBase; lastCand = rCand; lastDiff = diff; lastMd = mdRes.markdown;
-        expandedId = diff.cases.find(c => c.status === 'regressed')?.case_id || null;
-
-        const blocked = diff.critical_regressions > 0 || !rCand.gate_passed;
-        $('kpi-verdict').innerHTML = blocked ? '<span style="color:var(--fail)">BLOCKED</span>' : '<span style="color:var(--pass)">PASS</span>';
-        $('kpi-verdict-sub').textContent = `suite: ${rCand.suite_name}`;
-        $('kpi-rate').textContent = `${(diff.baseline_pass_rate * 100).toFixed(1)}% → ${(diff.candidate_pass_rate * 100).toFixed(1)}%`;
-        const dPct = (diff.pass_rate_delta * 100).toFixed(1);
-        $('kpi-delta').textContent = `delta ${diff.pass_rate_delta >= 0 ? '+' : ''}${dPct}%`;
-        $('kpi-reg').textContent = `${diff.regressions} / ${diff.tool_drifts}`;
-        $('kpi-crit').textContent = `critical: ${diff.critical_regressions}`;
-        $('kpi-p95').textContent = `${rCand.p95_latency_ms}ms`;
-        $('kpi-tokens').textContent = `tokens: ${rCand.total_tokens}`;
-        $('copy-md-btn').disabled = false;
-        renderDiffTable();
+        applyDiffView(rBase, rCand, diff, mdRes.markdown);
+        await refreshHistory(rBase.run_id, rCand.run_id);
       } catch (e) {
         showErr(e.message);
       } finally {
@@ -504,10 +570,25 @@
     }
 
     $('run-diff-btn').addEventListener('click', runDiff);
+    $('compare-hist-btn').addEventListener('click', async () => {
+      const b = $('hist-base-select').value;
+      const c = $('hist-cand-select').value;
+      if (!b || !c) return;
+      try {
+        await compareByIds(b, c);
+      } catch (e) {
+        showErr(e.message);
+      }
+    });
     $('copy-md-btn').addEventListener('click', async () => {
       await navigator.clipboard.writeText(lastMd);
       $('copy-md-btn').textContent = 'Copied ✓';
       setTimeout(() => { $('copy-md-btn').textContent = 'Copy PR Markdown'; }, 1200);
+    });
+    $('copy-link-btn').addEventListener('click', async () => {
+      await navigator.clipboard.writeText(window.location.href);
+      $('copy-link-btn').textContent = 'Link Copied ✓';
+      setTimeout(() => { $('copy-link-btn').textContent = 'Copy Share Link'; }, 1200);
     });
 
     $('run-sim-btn').addEventListener('click', async () => {
@@ -569,8 +650,15 @@
       }
     });
 
-    // Load live comparison on initial open
-    runDiff();
+    // Restore shared diff URL if present; otherwise run initial live comparison
+    const initParams = new URLSearchParams(window.location.search);
+    const initBase = initParams.get('base');
+    const initCand = initParams.get('cand');
+    if (initBase && initCand) {
+      compareByIds(initBase, initCand).catch(() => runDiff());
+    } else {
+      runDiff();
+    }
   </script>
 </body>
 </html>

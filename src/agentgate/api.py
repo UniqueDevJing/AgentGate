@@ -5,27 +5,44 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .adapters.mock_agent import MockSupportAgent
 from .judge import CalibrationReport, calibrate_judge, load_calibration_dataset
 from .models import DiffReport, RunReport, TurnResult
 from .runner import compare_runs, load_suite, render_diff_markdown, resolve_adapter, run_suite
 from .simulator import DEFAULT_PERSONAS, SimulationResult, UserPersona, run_simulation
+from .store import RunStore
 
 app = FastAPI(
     title="AgentGate",
-    version="0.1.0",
+    version="0.2.0",
     description=(
         "General-purpose AI Agent red-teaming, trajectory replay, "
         "and CI/CD regression gate API."
     ),
 )
 
-_RUN_STORE: dict[str, RunReport] = {}
+_STORE: RunStore | None = None
 _STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
+
+
+def get_store() -> RunStore:
+    global _STORE
+    if _STORE is None:
+        _STORE = RunStore()
+    return _STORE
+
+
+def reset_store(db_path: str | Path | None = None) -> RunStore:
+    """Reset the active RunStore (used by tests to isolate SQLite databases)."""
+    global _STORE
+    if _STORE is not None:
+        _STORE.close()
+    _STORE = RunStore(db_path)
+    return _STORE
 
 
 @app.get("/", include_in_schema=False)
@@ -37,6 +54,8 @@ class RunRequest(BaseModel):
     suite_path: str
     target: str = "mock:v2"
     redteam: bool = False
+    repeats: int = Field(default=1, ge=1, le=20)
+    git_sha: str | None = None
 
 
 class CompareRequest(BaseModel):
@@ -63,8 +82,13 @@ class CalibrateRequest(BaseModel):
 
 
 @app.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok", "service": "agentgate", "version": "0.1.0"}
+async def health() -> dict[str, str | int]:
+    return {
+        "status": "ok",
+        "service": "agentgate",
+        "version": "0.2.0",
+        "stored_runs": get_store().count_runs(),
+    }
 
 
 @app.post("/runs", response_model=RunReport)
@@ -75,28 +99,47 @@ async def create_run(req: RunRequest) -> RunReport:
     except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    report = await run_suite(suite, adapter, redteam=req.redteam)
-    _RUN_STORE[report.run_id] = report
+    report = await run_suite(
+        suite,
+        adapter,
+        redteam=req.redteam,
+        repeats=req.repeats,
+        git_sha=req.git_sha,
+    )
+    get_store().save_run(report)
     return report
 
 
 @app.get("/runs", response_model=list[RunReport])
-async def list_runs() -> list[RunReport]:
-    return list(_RUN_STORE.values())
+async def list_runs(
+    limit: int = Query(default=50, ge=1, le=500),
+    suite_name: str | None = None,
+    target: str | None = None,
+) -> list[RunReport]:
+    return get_store().list_runs(limit=limit, suite_name=suite_name, target=target)
 
 
 @app.get("/runs/{run_id}", response_model=RunReport)
 async def get_run(run_id: str) -> RunReport:
-    report = _RUN_STORE.get(run_id)
+    report = get_store().get_run(run_id)
     if report is None:
         raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
     return report
 
 
+@app.delete("/runs/{run_id}")
+async def delete_run(run_id: str) -> dict[str, str | bool]:
+    deleted = get_store().delete_run(run_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Run not found: {run_id}")
+    return {"run_id": run_id, "deleted": True}
+
+
 @app.post("/compare", response_model=DiffReport)
 async def compare(req: CompareRequest) -> DiffReport:
-    baseline = _RUN_STORE.get(req.baseline_run_id)
-    candidate = _RUN_STORE.get(req.candidate_run_id)
+    store = get_store()
+    baseline = store.get_run(req.baseline_run_id)
+    candidate = store.get_run(req.candidate_run_id)
     if baseline is None or candidate is None:
         raise HTTPException(status_code=404, detail="Baseline or candidate run_id not found")
     return compare_runs(baseline, candidate)
