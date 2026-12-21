@@ -1,0 +1,97 @@
+name: "AgentGate Regression Gate"
+description: "Run AI Agent red-team suites, compute A/B trajectory diff (pass@k/pass^k, latency, cost), and gate pull requests."
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  suite:
+    description: "YAML suite path under suites/ (e.g. suites/demo_support.yaml)"
+    required: true
+  target:
+    description: "Candidate target URI (mock:v2, http://..., openai:<url>#<model>, mcp:<url>#<tool>, carenexus:<url>)"
+    required: false
+    default: "mock:v2"
+  baseline-target:
+    description: "Optional baseline target URI for A/B diff markdown report"
+    required: false
+    default: "mock:v2"
+  redteam:
+    description: "Expand suite with adversarial red-team mutations"
+    required: false
+    default: "true"
+  repeats:
+    description: "Repeat count per case for pass@k / pass^k flakiness detection"
+    required: false
+    default: "1"
+  python-version:
+    description: "Python version to use"
+    required: false
+    default: "3.11"
+  comment-pr:
+    description: "Post Markdown diff summary on pull requests (requires pull-requests: write)"
+    required: false
+    default: "false"
+
+outputs:
+  gate-passed:
+    description: "true if candidate passed all gate thresholds, otherwise false"
+    value: ${{ steps.gate.outputs.passed }}
+  report-path:
+    description: "Path to candidate RunReport JSON"
+    value: ${{ steps.gate.outputs.candidate }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install AgentGate
+      shell: bash
+      run: pip install --no-cache-dir "${{ github.action_path }}"
+
+    - name: Run AgentGate evaluation & diff
+      id: gate
+      shell: bash
+      env:
+        AG_SUITE: ${{ inputs.suite }}
+        AG_TARGET: ${{ inputs.target }}
+        AG_BASELINE: ${{ inputs.baseline-target }}
+        AG_REDTEAM: ${{ inputs.redteam }}
+        AG_REPEATS: ${{ inputs.repeats }}
+        AG_SHA: ${{ github.sha }}
+      run: |
+        mkdir -p .agentgate-reports
+        REDTEAM_FLAG=""
+        if [ "$AG_REDTEAM" = "true" ]; then
+          REDTEAM_FLAG="--redteam"
+        fi
+        agentgate run --suite "$AG_SUITE" --target "$AG_BASELINE" $REDTEAM_FLAG \
+          --repeats "$AG_REPEATS" --out .agentgate-reports/baseline.json
+        agentgate run --suite "$AG_SUITE" --target "$AG_TARGET" $REDTEAM_FLAG \
+          --repeats "$AG_REPEATS" --git-sha "$AG_SHA" --out .agentgate-reports/candidate.json
+        agentgate diff .agentgate-reports/baseline.json .agentgate-reports/candidate.json \
+          --markdown > .agentgate-reports/diff.md || true
+        echo "candidate=.agentgate-reports/candidate.json" >> "$GITHUB_OUTPUT"
+        if agentgate gate --suite "$AG_SUITE" --target "$AG_TARGET" $REDTEAM_FLAG \
+          --repeats "$AG_REPEATS" --git-sha "$AG_SHA"; then
+          echo "passed=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "passed=false" >> "$GITHUB_OUTPUT"
+          exit 1
+        fi
+
+    - name: Comment PR with diff report
+      if: ${{ always() && inputs.comment-pr == 'true' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        if [ -f .agentgate-reports/diff.md ]; then
+          gh pr comment "$PR_NUMBER" --repo "${{ github.repository }}" \
+            --body-file .agentgate-reports/diff.md
+        fi
