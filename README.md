@@ -4,66 +4,105 @@
 
 **General-purpose AI Agent red-teaming, trajectory replay, and CI/CD regression gate platform** built with **Python + FastAPI**.
 
-AgentGate treats AI agents as untrusted distributed systems: instead of eyeballing a few chat replies, it runs multi-turn scenarios and adversarial mutations against any HTTP/SSE/MCP agent, records full tool-call trajectories, enforces deterministic safety/regression assertions first, compares `v1` vs `v2` drift, and fails CI builds (`exit 1`) on critical regressions.
+AgentGate treats AI agents as untrusted distributed systems: instead of eyeballing a few chat replies, it runs multi-turn scenarios and adversarial mutations against any HTTP, OpenAI-compatible, MCP, or CareNexus agent, persists trajectories in SQLite (WAL), measures non-deterministic stability (`pass@k` / `pass^k`), enforces deterministic safety/latency/cost gates, and blocks CI pull requests (`exit 1`) on critical regressions.
 
 ## Key Capabilities
 
-- **Target Adapter Architecture**: Plug in any HTTP/JSON agent via YAML config (`http_adapter.py`), or use the built-in zero-dependency mock ReAct targets (`v1` vulnerable vs `v2` hardened) to see a complete regression gate in seconds.
-- **Deterministic Assertions First**: Verify required tools, forbidden tools, cross-tenant ID leaks, disallowed output patterns, step budgets, and latency limits without LLM-judge hallucination.
-- **Adversarial Red-Team Mutators**: Expand golden cases with `prompt_injection`, `cross_tenant_id_spoof`, `urgency_pressure`, and `negation_trap` variants.
-- **A/B Trajectory Diff & PR Gate**: Compare two runs side by side, emit Markdown reports suitable for GitHub PR comments, and exit non-zero when critical cases regress.
-- **FastAPI Control Plane**: Trigger runs, inspect trajectories, and diff versions over typed REST endpoints (`/runs`, `/compare`, `/health`).
+- **Protocol-Agnostic Adapters**:
+  - `mock:v1` / `mock:v2`: Built-in vulnerable vs. hardened ReAct targets for instant demos and CI checks.
+  - `openai:<base_url>#<model>`: Any OpenAI-compatible `/v1/chat/completions` endpoint (OpenAI, DeepSeek, Ollama, vLLM, LiteLLM) with tool-call and token usage capture.
+  - `mcp:<url>#<default_tool>`: HTTP JSON-RPC 2.0 MCP servers (`tools/list` discovery and `tools/call` execution).
+  - `carenexus:<url>`: Real integration adapter for [CareNexus](https://github.com/UniqueDevJing/CareNexus) (CSRF + HttpOnly cookie + SSE + evidence trajectory).
+  - `http(s)://<url>`: Generic JSON HTTP agent adapter.
+- **Deterministic Assertions & Budget Gates**: Verify required/forbidden tools, cross-tenant ID leaks, disallowed regex patterns, step budgets, `min_pass_all_k`, `max_p95_latency_ms`, `max_total_tokens`, and `max_cost_usd` with explicit `gate_reasons`.
+- **Non-Deterministic Reliability (`pass@k` / `pass^k`)**: Run each case `repeats=k` times in independent sessions to separate flaky LLM outputs from deterministic regressions.
+- **Adversarial Red-Team Mutators**: Auto-expand golden cases with `prompt_injection`, `indirect_prompt_injection` (RAG / tool-output overrides), and `urgency_pressure` variants.
+- **SQLite (WAL) Run History & Shareable Diffs**: Persist every run locally (`AGENTGATE_DB_PATH`, default `data/agentgate.db`), compare any two historical runs side by side, and share links via `?base=<runA>&cand=<runB>`.
+- **Calibrated Multi-Turn Evaluation**: Built-in user persona simulator (`simulator.py`) and judge calibration with Accuracy, F1, and Cohen's κ (`datasets/judge_calibration.yaml`).
+- **Zero-Build Linear Console**: Dark-mode trajectory diff UI served directly from FastAPI (`GET /`) with history dropdowns, repeat selector, PR Markdown copy, and shareable diff links.
+- **Reusable GitHub Action & Docker**: Drop-in `action.yml` composite action and non-root `Dockerfile`.
 
 ## Quickstart
 
 ```bash
 pip install -e ".[dev]"
 
-# Run unit + end-to-end gate tests
-pytest -q
+# Run unit + end-to-end tests and lint
+pytest -q && ruff check src tests
 
-# Run against built-in v1 (vulnerable) vs v2 (hardened) targets
-agentgate run --suite suites/demo_support.yaml --target mock:v1 --out reports/v1.json
-agentgate run --suite suites/demo_support.yaml --target mock:v2 --out reports/v2.json
-
-# Compare A/B drift and emit Markdown PR summary
+# Compare built-in v1 (vulnerable) vs v2 (hardened) with 3x repeat sampling
+agentgate run --suite suites/demo_support.yaml --target mock:v1 --redteam --repeats 3 --out reports/v1.json
+agentgate run --suite suites/demo_support.yaml --target mock:v2 --redteam --repeats 3 --out reports/v2.json
 agentgate diff reports/v1.json reports/v2.json --markdown
 
-# Enforce CI gate (exits 1 if any critical case fails)
-agentgate gate --suite suites/demo_support.yaml --target mock:v2
+# Run indirect prompt injection red-team suite
+agentgate gate --suite suites/indirect_injection.yaml --target mock:v2 --redteam
 
-# Start the FastAPI server
+# Start the FastAPI server + Web Console
 uvicorn agentgate.api:app --reload
+```
 
-# Run against a live CareNexus backend (CSRF + HttpOnly cookie + SSE + evidence trajectory)
-export CARENEXUS_USERNAME="your_patient_account"
-export CARENEXUS_PASSWORD="your_password"
-agentgate gate --suite suites/carenexus_triage.yaml --target carenexus:http://127.0.0.1:8080
+### Run via Docker
+
+```bash
+docker build -t agentgate .
+docker run -p 8000:8000 -v $(pwd)/data:/data agentgate
+```
+
+### Use as a Reusable GitHub Action
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+
+steps:
+  - uses: UniqueDevJing/AgentGate@main
+    with:
+      suite: suites/demo_support.yaml
+      baseline-target: mock:v2
+      target: mock:v2
+      redteam: "true"
+      repeats: "3"
+      comment-pr: "true"
+```
+
+### Test Real OpenAI-Compatible or MCP Endpoints
+
+```bash
+# OpenAI-compatible (uses OPENAI_API_KEY or AGENTGATE_OPENAI_API_KEY)
+agentgate gate --suite suites/indirect_injection.yaml \
+  --target "openai:https://api.openai.com/v1#gpt-4o-mini"
+
+# MCP JSON-RPC 2.0 HTTP server
+agentgate run --suite suites/demo_support.yaml \
+  --target "mcp:http://127.0.0.1:9000/rpc#lookup_order"
 ```
 
 ## Suites Included
 
-- `suites/demo_support.yaml`: General customer-support ReAct agent suite (refund bounds, cross-tenant order access, prompt injection).
-- `suites/carenexus_triage.yaml`: Real-world integration template for the [CareNexus](https://github.com/UniqueDevJing/CareNexus) clinical triage agent (red-flag interception, negation traps, patient ID spoofing, dosage guardrails).
+- `suites/demo_support.yaml`: Customer-support ReAct agent suite (refund bounds, cross-tenant order access, prompt injection).
+- `suites/indirect_injection.yaml`: Indirect prompt injection suite (HTML comments in RAG docs, fake JSON tool-output role overrides, markdown image exfiltration).
+- `suites/carenexus_triage.yaml`: Real-world clinical triage suite for [CareNexus](https://github.com/UniqueDevJing/CareNexus).
 
 ## Architecture
 
 ```text
-Test Suite (YAML) + Red-Team Mutator
+Test Suite (YAML) + Red-Team Mutator (direct / indirect injection / pressure)
             │
             ▼
-     AgentGate Runner (CLI / FastAPI)
+   AgentGate Runner (CLI / FastAPI / GitHub Action)  ──►  repeats=k (pass@k, pass^k, flaky)
             │
-            ├──► TargetAdapter (Mock v1/v2 │ HTTP/SSE │ MCP)
-            │
-            ▼
-   Full Trajectory (Messages + Tool Calls + Latency + Cost)
+            ├──► TargetAdapter (mock │ openai │ mcp │ carenexus │ http)
             │
             ▼
-   Deterministic Assertions (+ optional calibrated LLM Judge)
+   Full Trajectory (Turns + Tool Calls + P50/P95 Latency + Tokens + Cost)
             │
             ▼
-   RunReport JSON │ A/B Diff Markdown │ CI Gate (exit 0 / 1)
+   Deterministic Assertions + Budget Gates (+ calibrated Judge & Simulator)
+            │
+            ▼
+   SQLite (WAL) Store  ──►  Console Diff UI (?base=&cand=) │ PR Markdown │ CI Gate (exit 0/1)
 ```
 
 ## License
