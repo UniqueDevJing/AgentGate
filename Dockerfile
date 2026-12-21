@@ -6,12 +6,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml requirements.txt README.md ./
 COPY src ./src
 COPY suites ./suites
 COPY datasets ./datasets
 
-RUN pip install --no-cache-dir . \
+RUN pip install --no-cache-dir --only-binary :all: -r requirements.txt \
+    && pip install --no-cache-dir --no-deps . \
     && useradd --create-home --uid 10001 agentgate \
     && mkdir -p /data \
     && chown -R agentgate:agentgate /app /data
